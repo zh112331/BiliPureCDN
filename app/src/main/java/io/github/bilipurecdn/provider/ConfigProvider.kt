@@ -10,10 +10,6 @@ import android.net.Uri
 import io.github.bilipurecdn.core.CdnNodeCatalog
 import io.github.bilipurecdn.core.ShieldConfig
 
-/**
- * Read-only ContentProvider exposing ShieldConfig to the hooked Bilibili process
- * without world-readable prefs or background IPC daemons.
- */
 class ConfigProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
@@ -41,11 +37,13 @@ class ConfigProvider : ContentProvider() {
                 cfg.preferredUposHost,
                 cfg.preferredLiveHost,
                 ShieldConfig.encodeHostList(cfg.selectedAccelNodes),
+                ShieldConfig.encodeHostList(cfg.selectedLiveNodes),
                 ShieldConfig.encodeHostList(cfg.customNodes),
                 if (cfg.btrEnabled) 1 else 0,
                 cfg.btrMaxConcurrency,
                 cfg.btrChunkSizeKb,
-                cfg.btrMaxPoolSize
+                cfg.btrMaxPoolSize,
+                if (cfg.liveMultiLineEnabled) 1 else 0
             )
         )
         return cursor
@@ -73,11 +71,13 @@ class ConfigProvider : ContentProvider() {
             "preferredUposHost",
             "preferredLiveHost",
             "selectedAccelNodes",
+            "selectedLiveNodes",
             "customNodes",
             "btrEnabled",
             "btrMaxConcurrency",
             "btrChunkSizeKb",
-            "btrMaxPoolSize"
+            "btrMaxPoolSize",
+            "liveMultiLineEnabled"
         )
 
         private fun prefs(context: Context): SharedPreferences =
@@ -85,11 +85,15 @@ class ConfigProvider : ContentProvider() {
 
         fun loadConfig(context: Context): ShieldConfig {
             val p = prefs(context)
-            val hasSelectedKey = p.contains("selectedAccelNodes")
-            val selected = if (hasSelectedKey) {
+            val selected = if (p.contains("selectedAccelNodes")) {
                 ShieldConfig.decodeHostList(p.getString("selectedAccelNodes", ""))
             } else {
                 CdnNodeCatalog.DEFAULT_SELECTED_NODES
+            }
+            val selectedLive = if (p.contains("selectedLiveNodes")) {
+                ShieldConfig.decodeHostList(p.getString("selectedLiveNodes", ""))
+            } else {
+                CdnNodeCatalog.DEFAULT_SELECTED_LIVE_NODES
             }
             val custom = ShieldConfig.decodeHostList(p.getString("customNodes", ""))
             return ShieldConfig(
@@ -106,11 +110,13 @@ class ConfigProvider : ContentProvider() {
                 preferredLiveHost = p.getString("preferredLiveHost", CdnNodeCatalog.DEFAULT_LIVE_HOST)
                     ?: CdnNodeCatalog.DEFAULT_LIVE_HOST,
                 selectedAccelNodes = selected,
+                selectedLiveNodes = selectedLive,
                 customNodes = custom,
                 btrEnabled = p.getBoolean("btrEnabled", false),
                 btrMaxConcurrency = p.getInt("btrMaxConcurrency", 4),
                 btrChunkSizeKb = p.getInt("btrChunkSizeKb", 512),
-                btrMaxPoolSize = p.getInt("btrMaxPoolSize", 6)
+                btrMaxPoolSize = p.getInt("btrMaxPoolSize", 6),
+                liveMultiLineEnabled = p.getBoolean("liveMultiLineEnabled", false)
             )
         }
 
@@ -127,11 +133,13 @@ class ConfigProvider : ContentProvider() {
                 .putString("preferredUposHost", cfg.preferredUposHost)
                 .putString("preferredLiveHost", cfg.preferredLiveHost)
                 .putString("selectedAccelNodes", ShieldConfig.encodeHostList(cfg.selectedAccelNodes))
+                .putString("selectedLiveNodes", ShieldConfig.encodeHostList(cfg.selectedLiveNodes))
                 .putString("customNodes", ShieldConfig.encodeHostList(cfg.customNodes))
                 .putBoolean("btrEnabled", cfg.btrEnabled)
                 .putInt("btrMaxConcurrency", cfg.btrMaxConcurrency)
                 .putInt("btrChunkSizeKb", cfg.btrChunkSizeKb)
                 .putInt("btrMaxPoolSize", cfg.btrMaxPoolSize)
+                .putBoolean("liveMultiLineEnabled", cfg.liveMultiLineEnabled)
                 .apply()
         }
 
@@ -151,11 +159,13 @@ class ConfigProvider : ContentProvider() {
                         preferredUposHost = c.getString(8) ?: CdnNodeCatalog.DEFAULT_PREFERRED_HOST,
                         preferredLiveHost = c.getString(9) ?: CdnNodeCatalog.DEFAULT_LIVE_HOST,
                         selectedAccelNodes = ShieldConfig.decodeHostList(c.getString(10)),
-                        customNodes = ShieldConfig.decodeHostList(c.getString(11)),
-                        btrEnabled = c.getInt(12) == 1,
-                        btrMaxConcurrency = c.getInt(13),
-                        btrChunkSizeKb = c.getInt(14),
-                        btrMaxPoolSize = c.getInt(15)
+                        selectedLiveNodes = ShieldConfig.decodeHostList(c.getString(11)),
+                        customNodes = ShieldConfig.decodeHostList(c.getString(12)),
+                        btrEnabled = c.getInt(13) == 1,
+                        btrMaxConcurrency = c.getInt(14),
+                        btrChunkSizeKb = c.getInt(15),
+                        btrMaxPoolSize = c.getInt(16),
+                        liveMultiLineEnabled = c.getInt(17) == 1
                     )
                 }
             } catch (_: Throwable) {

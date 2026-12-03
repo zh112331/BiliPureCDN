@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.bilipurecdn"
         minSdk = 29
         targetSdk = 35
-        versionCode = 104
-        versionName = "1.2.0"
+        versionCode = 105
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

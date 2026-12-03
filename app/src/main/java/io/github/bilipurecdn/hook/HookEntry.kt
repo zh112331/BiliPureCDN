@@ -18,13 +18,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Modern LibXposed API 102 module entry point.
- *
- * - Detaches immediately in background push processes (`:push`, `:pushservice`, `:channel`).
- * - Uses `onPackageReady` with per-package and per-hook guards + protective exception mode.
- * - Lazily caches ShieldConfig every 60s via read-only ContentProvider (near-zero power impact).
- */
 class HookEntry : XposedModule() {
 
     private val appAttachHooked = AtomicBoolean(false)
@@ -102,7 +95,8 @@ class HookEntry : XposedModule() {
                 .intercept { chain ->
                     val args = chain.args
                     val host = args.firstOrNull() as? String
-                    if (host == "127.0.0.1" && getConfig().btrEnabled) {
+                    val cfg = getConfig()
+                    if (host == "127.0.0.1" && (cfg.btrEnabled || cfg.liveMultiLineEnabled)) {
                         return@intercept true
                     }
                     chain.proceed()
@@ -186,15 +180,10 @@ class HookEntry : XposedModule() {
                 if (method.name == "tf" && method.parameterTypes.isEmpty()) {
                     hook(method)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            // Optional non-intrusive pass-through when hookMossGrpc is enabled
-                            result
-                        }
+                        .intercept { chain -> chain.proceed() }
                 }
             }
         } catch (_: Throwable) {
-            // Optional hook
         }
     }
 
@@ -205,12 +194,17 @@ class HookEntry : XposedModule() {
         val routedUrl = when (val decision = RouteEngine.route(originalUrl, cfg)) {
             is RouteDecision.Allow -> decision.url
             is RouteDecision.Rewrite -> decision.url
-            is RouteDecision.Block -> originalUrl // single-URL fallback stays playable
+            is RouteDecision.Block -> originalUrl
         }
 
         if (cfg.btrEnabled && btrCore.isEligibleDonor(routedUrl, cfg)) {
             btrProxy.buildProxyUrl(routedUrl)?.let { return it }
         }
+
+        if (cfg.liveMultiLineEnabled && RouteEngine.isLiveFlvUrl(routedUrl)) {
+            btrProxy.buildLiveProxyUrl(routedUrl, originalUrl)?.let { return it }
+        }
+
         return routedUrl
     }
 

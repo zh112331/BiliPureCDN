@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BiliPureCDN</string>
-    <string name="module_description">低功耗 B 站 PCDN 拦截与跨节点池自由多选 BTR 并发加速模块 (LibXposed API 102)</string>
+    <string name="module_description">低功耗 B 站 PCDN 拦截、跨池自由多选 BTR 加速与不断流多线路直播加速模块 (LibXposed API 102)</string>
 </resources>

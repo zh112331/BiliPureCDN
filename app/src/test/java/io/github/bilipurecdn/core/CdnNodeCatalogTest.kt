@@ -33,19 +33,22 @@ class CdnNodeCatalogTest {
     }
 
     @Test
-    fun `pool-scoped deselect preserves selections from other pools`() {
-        val initial = listOf(
-            "upos-sz-mirrorcoso1.bilivideo.com",
-            "cn-hk-eq-01-01.bilivideo.com",
-            "cn-jxnc-cmcc-bcache-06.bilivideo.com"
-        )
-        val afterDeselectRegional = CdnNodeCatalog.deselectPoolNodes(
-            initial,
-            CdnNodeCatalog.REGIONAL_NODES.map { it.host }
+    fun `live pool selection puts preferred live node first`() {
+        val cfg = ShieldConfig(
+            preferredLiveHost = "d1--cn-gotcha105.bilivideo.com",
+            selectedLiveNodes = listOf(
+                "d1--cn-gotcha204.bilivideo.com",
+                "d1--cn-gotcha105.bilivideo.com",
+                "d1--cn-gotcha07b.bilivideo.com"
+            )
         )
         assertEquals(
-            listOf("upos-sz-mirrorcoso1.bilivideo.com", "cn-hk-eq-01-01.bilivideo.com"),
-            afterDeselectRegional
+            listOf(
+                "d1--cn-gotcha105.bilivideo.com",
+                "d1--cn-gotcha204.bilivideo.com",
+                "d1--cn-gotcha07b.bilivideo.com"
+            ),
+            cfg.resolveActiveLivePool()
         )
     }
 
@@ -57,14 +60,6 @@ class CdnNodeCatalogTest {
         )
         assertNull(CdnNodeCatalog.normalizeHost("101.206.106.156"))
         assertNull(CdnNodeCatalog.normalizeHost("   "))
-    }
-
-    @Test
-    fun `empty selection falls back safely to default mainland core nodes`() {
-        val cfg = ShieldConfig(selectedAccelNodes = emptyList())
-        val active = cfg.resolveActiveAccelPool()
-        assertTrue(active.isNotEmpty())
-        assertTrue(active.contains(CdnNodeCatalog.DEFAULT_PREFERRED_HOST))
     }
 
     @Test

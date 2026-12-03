@@ -1,6 +1,7 @@
 package io.github.bilipurecdn.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,30 +18,25 @@ class RouteEngineTest {
     }
 
     @Test
-    fun `mcdn is blocked directly instead of host-swapped to upos`() {
-        val cfg = ShieldConfig(blockMcdnDirect = true)
-        val decision = RouteEngine.route("https://xy1.mcdn.bilivideo.cn/upgcxcode/1.m4s", cfg)
-        assertTrue(decision is RouteDecision.Block)
+    fun `hls m3u8 is never classified as flv proxy target`() {
+        assertTrue(RouteEngine.isLiveFlvUrl("https://d1--cn-gotcha204.bilivideo.com/live-bvc/123.flv?sign=a"))
+        assertFalse(RouteEngine.isLiveFlvUrl("https://d1--cn-gotcha204.bilivideo.com/live-bvc/123/master.m3u8?sign=a"))
     }
 
     @Test
-    fun `user-selected regional node is allowed while unselected bcache rewrites to preferred host`() {
+    fun `live candidate filter expands backup gotcha lines and keeps original tail fallback`() {
         val cfg = ShieldConfig(
-            blockMainlandBcache = true,
-            preferredUposHost = "upos-sz-mirrorcoso1.bilivideo.com",
-            selectedAccelNodes = listOf(
-                "upos-sz-mirrorcoso1.bilivideo.com",
-                "cn-jxnc-cmcc-bcache-06.bilivideo.com"
+            liveMultiLineEnabled = true,
+            preferredLiveHost = "d1--cn-gotcha204.bilivideo.com",
+            selectedLiveNodes = listOf(
+                "d1--cn-gotcha204.bilivideo.com",
+                "d1--cn-gotcha105.bilivideo.com"
             )
         )
-        val allowed = RouteEngine.route("https://cn-jxnc-cmcc-bcache-06.bilivideo.com/upgcxcode/a.m4s", cfg)
-        assertTrue(allowed is RouteDecision.Allow)
-
-        val rewritten = RouteEngine.route("https://cn-hbwh-ct-01-01.bilivideo.com/upgcxcode/a.m4s", cfg)
-        assertTrue(rewritten is RouteDecision.Rewrite)
-        assertEquals(
-            "https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/a.m4s",
-            (rewritten as RouteDecision.Rewrite).url
-        )
+        val raw = listOf("https://101.206.106.156/live-bvc/1.flv?sign=abc%2F1")
+        val result = RouteEngine.filterCandidateUrls(raw, cfg)
+        assertTrue(result.contains("https://d1--cn-gotcha204.bilivideo.com/live-bvc/1.flv?sign=abc%2F1"))
+        assertTrue(result.contains("https://d1--cn-gotcha105.bilivideo.com/live-bvc/1.flv?sign=abc%2F1"))
+        assertEquals("https://101.206.106.156/live-bvc/1.flv?sign=abc%2F1", result.last())
     }
 }

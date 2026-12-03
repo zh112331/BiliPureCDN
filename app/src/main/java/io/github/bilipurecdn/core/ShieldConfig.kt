@@ -1,14 +1,8 @@
 package io.github.bilipurecdn.core
 
 /**
- * Immutable runtime configuration shared between the settings UI, ConfigProvider,
- * RouteEngine, CdnClassifier, and BtrCore.
- *
- * Node selection model (v1.2.0):
- * Instead of forcing a single exclusive pool preset, the user picks any subset of
- * individual nodes across all pools (Mainland, Overseas, Regional, Custom) into
- * [selectedAccelNodes], while [customNodes] stores user-managed custom hosts that
- * can be toggled on/off individually alongside built-in nodes.
+ * Immutable runtime configuration shared across UI, ConfigProvider, RouteEngine,
+ * CdnClassifier, BtrCore, and BtrLocalProxy.
  */
 data class ShieldConfig(
     val enabled: Boolean = true,
@@ -20,27 +14,28 @@ data class ShieldConfig(
     val unwrapSmtcdns: Boolean = true,
     val hookMossGrpc: Boolean = false,
 
-    // Primary preferred host for single-stream PCDN/BCache rewrite & BTR priority #1
+    // Primary preferred hosts
     val preferredUposHost: String = CdnNodeCatalog.DEFAULT_PREFERRED_HOST,
     val preferredLiveHost: String = CdnNodeCatalog.DEFAULT_LIVE_HOST,
 
-    // Cross-pool multi-selected nodes used for acceleration (ordered LinkedHashSet semantics)
+    // Cross-pool multi-selected VOD acceleration nodes
     val selectedAccelNodes: List<String> = CdnNodeCatalog.DEFAULT_SELECTED_NODES,
 
-    // User-defined custom node list (each entry can be independently selected in selectedAccelNodes)
+    // Multi-selected live acceleration nodes (gotcha lines + optional custom)
+    val selectedLiveNodes: List<String> = CdnNodeCatalog.DEFAULT_SELECTED_LIVE_NODES,
+
+    // User-defined custom node list
     val customNodes: List<String> = emptyList(),
 
-    // Low-power BTR concurrent range acceleration (off by default)
+    // Low-power VOD BTR concurrent range acceleration (off by default)
     val btrEnabled: Boolean = false,
     val btrMaxConcurrency: Int = 4,
     val btrChunkSizeKb: Int = 512,
-    val btrMaxPoolSize: Int = 6
+    val btrMaxPoolSize: Int = 6,
+
+    // Low-power zero-disconnect live multi-line failover (off by default)
+    val liveMultiLineEnabled: Boolean = false
 ) {
-    /**
-     * Normalized set of user-selected acceleration hosts.
-     * Any host explicitly chosen here is exempt from the mainland `cn-*` BCache blocker,
-     * preventing conflicts when a user intentionally selects a local regional or custom node.
-     */
     val selectedAccelHostSet: Set<String> by lazy {
         selectedAccelNodes
             .asSequence()
@@ -48,12 +43,11 @@ data class ShieldConfig(
             .toCollection(LinkedHashSet())
     }
 
-    val normalizedCustomNodes: List<String> by lazy {
-        customNodes
+    val selectedLiveHostSet: Set<String> by lazy {
+        selectedLiveNodes
             .asSequence()
             .mapNotNull { CdnNodeCatalog.normalizeHost(it) }
-            .distinct()
-            .toList()
+            .toCollection(LinkedHashSet())
     }
 
     val effectivePreferredUpos: String by lazy {
@@ -66,13 +60,16 @@ data class ShieldConfig(
         }
     }
 
-    /**
-     * Ordered active acceleration pool passed to BtrCore and RouteEngine fallback.
-     * Priority order:
-     * 1. [effectivePreferredUpos] first (if present)
-     * 2. Remaining hosts from [selectedAccelNodes] in user order
-     * 3. Fallback to [CdnNodeCatalog.DEFAULT_SELECTED_NODES] only if user cleared every node
-     */
+    val effectivePreferredLive: String by lazy {
+        val preferred = CdnNodeCatalog.normalizeHost(preferredLiveHost)
+        when {
+            preferred != null && selectedLiveHostSet.contains(preferred) -> preferred
+            selectedLiveHostSet.isNotEmpty() -> selectedLiveHostSet.first()
+            preferred != null -> preferred
+            else -> CdnNodeCatalog.DEFAULT_LIVE_HOST
+        }
+    }
+
     fun resolveActiveAccelPool(limit: Int = btrMaxPoolSize.coerceIn(1, 16)): List<String> {
         val ordered = LinkedHashSet<String>()
         if (selectedAccelHostSet.isNotEmpty()) {
@@ -80,15 +77,27 @@ data class ShieldConfig(
             if (pref != null && selectedAccelHostSet.contains(pref)) {
                 ordered.add(pref)
             }
-            for (host in selectedAccelHostSet) {
-                ordered.add(host)
-            }
+            ordered.addAll(selectedAccelHostSet)
         } else {
-            val pref = CdnNodeCatalog.normalizeHost(preferredUposHost)
-            if (pref != null) ordered.add(pref)
+            CdnNodeCatalog.normalizeHost(preferredUposHost)?.let { ordered.add(it) }
             ordered.addAll(CdnNodeCatalog.DEFAULT_SELECTED_NODES)
         }
         return ordered.take(limit)
+    }
+
+    fun resolveActiveLivePool(limit: Int = 6): List<String> {
+        val ordered = LinkedHashSet<String>()
+        if (selectedLiveHostSet.isNotEmpty()) {
+            val pref = CdnNodeCatalog.normalizeHost(preferredLiveHost)
+            if (pref != null && selectedLiveHostSet.contains(pref)) {
+                ordered.add(pref)
+            }
+            ordered.addAll(selectedLiveHostSet)
+        } else {
+            CdnNodeCatalog.normalizeHost(preferredLiveHost)?.let { ordered.add(it) }
+            ordered.addAll(CdnNodeCatalog.DEFAULT_SELECTED_LIVE_NODES)
+        }
+        return ordered.take(limit.coerceIn(1, 12))
     }
 
     companion object {

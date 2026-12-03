@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -75,7 +75,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.isSystemInDarkTheme
 import io.github.bilipurecdn.core.CdnNode
 import io.github.bilipurecdn.core.CdnNodeCatalog
 import io.github.bilipurecdn.core.NodePoolCategory
@@ -134,7 +133,7 @@ private fun BiliPureCdnApp() {
         ConfigProvider.saveConfig(context, next)
     }
 
-    fun probeHosts(hosts: List<String>, autoPickTopN: Int? = null) {
+    fun probeHosts(hosts: List<String>, isLivePool: Boolean, autoPickTopN: Int? = null) {
         if (isProbing || hosts.isEmpty()) return
         isProbing = true
         scope.launch {
@@ -148,13 +147,23 @@ private fun BiliPureCdnApp() {
             }
             if (autoPickTopN != null) {
                 val subsetMap = results.toMap()
-                val picked = CdnNodeCatalog.pickFastestNodes(
-                    latenciesMs = subsetMap,
-                    topN = autoPickTopN,
-                    existingSelected = config.selectedAccelNodes,
-                    replaceExisting = false
-                )
-                updateConfig { it.copy(selectedAccelNodes = picked) }
+                if (isLivePool) {
+                    val picked = CdnNodeCatalog.pickFastestNodes(
+                        latenciesMs = subsetMap,
+                        topN = autoPickTopN,
+                        existingSelected = config.selectedLiveNodes,
+                        replaceExisting = false
+                    )
+                    updateConfig { it.copy(selectedLiveNodes = picked) }
+                } else {
+                    val picked = CdnNodeCatalog.pickFastestNodes(
+                        latenciesMs = subsetMap,
+                        topN = autoPickTopN,
+                        existingSelected = config.selectedAccelNodes,
+                        replaceExisting = false
+                    )
+                    updateConfig { it.copy(selectedAccelNodes = picked) }
+                }
             }
             isProbing = false
         }
@@ -190,11 +199,18 @@ private fun BiliPureCdnApp() {
                         } else {
                             updateConfig { cfg ->
                                 val nextCustom = (cfg.customNodes + normalized).distinct()
-                                val nextSelected = (cfg.selectedAccelNodes + normalized).distinct()
-                                cfg.copy(
-                                    customNodes = nextCustom,
-                                    selectedAccelNodes = nextSelected
-                                )
+                                val isLiveHost = normalized.contains("gotcha")
+                                if (isLiveHost) {
+                                    cfg.copy(
+                                        customNodes = nextCustom,
+                                        selectedLiveNodes = (cfg.selectedLiveNodes + normalized).distinct()
+                                    )
+                                } else {
+                                    cfg.copy(
+                                        customNodes = nextCustom,
+                                        selectedAccelNodes = (cfg.selectedAccelNodes + normalized).distinct()
+                                    )
+                                }
                             }
                             customHostInput = ""
                             customInputError = null
@@ -204,7 +220,8 @@ private fun BiliPureCdnApp() {
                         updateConfig { cfg ->
                             cfg.copy(
                                 customNodes = cfg.customNodes.filterNot { it == host },
-                                selectedAccelNodes = cfg.selectedAccelNodes.filterNot { it == host }
+                                selectedAccelNodes = cfg.selectedAccelNodes.filterNot { it == host },
+                                selectedLiveNodes = cfg.selectedLiveNodes.filterNot { it == host }
                             )
                         }
                     },
@@ -222,7 +239,6 @@ private fun BiliPureCdnApp() {
                 )
             }
 
-            // Floating Material 3 Expressive Pill Bottom Bar
             FloatingPillBottomBar(
                 selectedIndex = currentTab,
                 onSelect = { currentTab = it },
@@ -308,7 +324,7 @@ private fun ShieldTab(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "LibXposed API 102 · 低功耗 PCDN 屏蔽 + 跨池自由多选加速",
+                text = "LibXposed API 102 · 跨池自由多选 + 不断流多线路直播加速",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -334,7 +350,7 @@ private fun ShieldTab(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            text = "已选 ${config.selectedAccelHostSet.size} 个加速节点 · 首选 ${config.effectivePreferredUpos.removeSuffix(".bilivideo.com")}",
+                            text = "点播已选 ${config.selectedAccelHostSet.size} 节点 · 直播已选 ${config.selectedLiveHostSet.size} 线路",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
@@ -389,17 +405,23 @@ private fun ShieldTab(
         }
 
         item {
-            SectionCard("低功耗 BTR 并发加速") {
+            SectionCard("低功耗加速引擎（点播 + 不断流直播）") {
                 ToggleRow(
-                    title = "启用 BTR 多节点并发分片",
-                    subtitle = "默认关闭；开启后惰性启动本地回环，空闲 15 秒自动回收线程，不伪造 Web Referer",
+                    title = "启用点播 BTR 多节点并发分片",
+                    subtitle = "仅对普通 /upgcxcode/ 点播生效，空闲 15 秒回收线程，不伪造 Web Referer",
                     checked = config.btrEnabled,
                     onCheckedChange = { v -> onUpdate { it.copy(btrEnabled = v) } }
+                )
+                ToggleRow(
+                    title = "启用不断流多线路直播加速",
+                    subtitle = "自动扩展播放器备选直播线路；FLV 首包前 3.5s 秒切备线，首包后锁定通道 (30s 读超时防断流，绝不中途插写 HTTP 头)",
+                    checked = config.liveMultiLineEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(liveMultiLineEnabled = v) } }
                 )
                 if (config.btrEnabled) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "并发线程数：${config.btrMaxConcurrency} 路",
+                        text = "点播并发线程数：${config.btrMaxConcurrency} 路",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -410,7 +432,7 @@ private fun ShieldTab(
                         steps = 6
                     )
                     Text(
-                        text = "单次并发节点池上限：${config.btrMaxPoolSize} 个（从已勾选节点中按顺序取用）",
+                        text = "单次点播并发节点上限：${config.btrMaxPoolSize} 个",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -421,7 +443,7 @@ private fun ShieldTab(
                         steps = 9
                     )
                     Text(
-                        text = "分片大小：${config.btrChunkSizeKb} KB",
+                        text = "点播分片大小：${config.btrChunkSizeKb} KB",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -451,9 +473,10 @@ private fun NodeSelectionTab(
     onRegionalSearchChange: (String) -> Unit,
     latencyMap: Map<String, Long>,
     isProbing: Boolean,
-    onProbeHosts: (List<String>, Int?) -> Unit,
+    onProbeHosts: (List<String>, Boolean, Int?) -> Unit,
     onUpdate: ((ShieldConfig) -> ShieldConfig) -> Unit
 ) {
+    val isLivePool = selectedCategory == NodePoolCategory.LIVE
     val categoryNodes = remember(selectedCategory, config.customNodes, regionalSearch) {
         val raw = CdnNodeCatalog.nodesInCategory(selectedCategory, config.customNodes)
         if (selectedCategory == NodePoolCategory.REGIONAL && regionalSearch.isNotBlank()) {
@@ -469,8 +492,8 @@ private fun NodeSelectionTab(
         }
     }
 
-    val selectedSet = config.selectedAccelHostSet
-    val categorySelectedCount = categoryNodes.count { it.host in selectedSet }
+    val activeSelectedSet = if (isLivePool) config.selectedLiveHostSet else config.selectedAccelHostSet
+    val categorySelectedCount = categoryNodes.count { it.host in activeSelectedSet }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
@@ -483,13 +506,12 @@ private fun NodeSelectionTab(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "不再整池单选：可在大陆主干、港澳台、地方池与自定义节点中自由勾选任意节点组成加速池。",
+                text = "点播节点可在大陆主干/港澳台/地方池/自定义中混选；直播线路可在「直播线路」池自由多选备选与标星首选。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        // Active selection summary card
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -506,13 +528,21 @@ private fun NodeSelectionTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "当前已勾选 ${selectedSet.size} 个加速节点",
+                                text = if (isLivePool) {
+                                    "当前已选 ${config.selectedLiveHostSet.size} 条直播线路"
+                                } else {
+                                    "当前已选 ${config.selectedAccelHostSet.size} 个点播加速节点"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                text = "★ 首选主节点：${config.effectivePreferredUpos}",
+                                text = if (isLivePool) {
+                                    "★ 首选直播：${config.effectivePreferredLive}"
+                                } else {
+                                    "★ 首选点播：${config.effectivePreferredUpos}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                                 maxLines = 1,
@@ -529,31 +559,40 @@ private fun NodeSelectionTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AssistChip(
-                            onClick = { onProbeHosts(categoryNodes.map { it.host }, null) },
+                            onClick = { onProbeHosts(categoryNodes.map { it.host }, isLivePool, null) },
                             label = { Text("测速当前池") },
                             leadingIcon = { Icon(Icons.Outlined.Speed, null, Modifier.size(16.dp)) }
                         )
                         AssistChip(
-                            onClick = { onProbeHosts(categoryNodes.map { it.host }, 3) },
+                            onClick = { onProbeHosts(categoryNodes.map { it.host }, isLivePool, 3) },
                             label = { Text("自动增选本池最快 Top 3") },
                             leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(16.dp)) }
                         )
                         AssistChip(
                             onClick = {
-                                onUpdate { it.copy(selectedAccelNodes = CdnNodeCatalog.DEFAULT_SELECTED_NODES) }
+                                if (isLivePool) {
+                                    onUpdate { it.copy(selectedLiveNodes = CdnNodeCatalog.DEFAULT_SELECTED_LIVE_NODES) }
+                                } else {
+                                    onUpdate { it.copy(selectedAccelNodes = CdnNodeCatalog.DEFAULT_SELECTED_NODES) }
+                                }
                             },
-                            label = { Text("恢复推荐 4 主干") }
+                            label = { Text("恢复推荐默认") }
                         )
                         AssistChip(
-                            onClick = { onUpdate { it.copy(selectedAccelNodes = emptyList()) } },
-                            label = { Text("清空全部已选") }
+                            onClick = {
+                                if (isLivePool) {
+                                    onUpdate { it.copy(selectedLiveNodes = emptyList()) }
+                                } else {
+                                    onUpdate { it.copy(selectedAccelNodes = emptyList()) }
+                                }
+                            },
+                            label = { Text("清空当前") }
                         )
                     }
                 }
             }
         }
 
-        // Pool category tabs (browsing filters, NOT mutually exclusive presets)
         item {
             Row(
                 modifier = Modifier
@@ -562,8 +601,13 @@ private fun NodeSelectionTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NodePoolCategory.entries.forEach { cat ->
+                    val targetSet = if (cat == NodePoolCategory.LIVE) {
+                        config.selectedLiveHostSet
+                    } else {
+                        config.selectedAccelHostSet
+                    }
                     val countInCat = CdnNodeCatalog.nodesInCategory(cat, config.customNodes)
-                        .count { it.host in selectedSet }
+                        .count { it.host in targetSet }
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { onCategoryChange(cat) },
@@ -575,7 +619,6 @@ private fun NodeSelectionTab(
             }
         }
 
-        // Pool-scoped batch operations
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -591,26 +634,24 @@ private fun NodeSelectionTab(
                     TextButton(
                         onClick = {
                             val poolHosts = categoryNodes.map { it.host }
-                            onUpdate {
-                                it.copy(
-                                    selectedAccelNodes = CdnNodeCatalog.selectPoolNodes(
-                                        it.selectedAccelNodes,
-                                        poolHosts
-                                    )
-                                )
+                            onUpdate { cfg ->
+                                if (isLivePool) {
+                                    cfg.copy(selectedLiveNodes = CdnNodeCatalog.selectPoolNodes(cfg.selectedLiveNodes, poolHosts))
+                                } else {
+                                    cfg.copy(selectedAccelNodes = CdnNodeCatalog.selectPoolNodes(cfg.selectedAccelNodes, poolHosts))
+                                }
                             }
                         }
                     ) { Text("全选本池") }
                     TextButton(
                         onClick = {
                             val poolHosts = categoryNodes.map { it.host }
-                            onUpdate {
-                                it.copy(
-                                    selectedAccelNodes = CdnNodeCatalog.deselectPoolNodes(
-                                        it.selectedAccelNodes,
-                                        poolHosts
-                                    )
-                                )
+                            onUpdate { cfg ->
+                                if (isLivePool) {
+                                    cfg.copy(selectedLiveNodes = CdnNodeCatalog.deselectPoolNodes(cfg.selectedLiveNodes, poolHosts))
+                                } else {
+                                    cfg.copy(selectedAccelNodes = CdnNodeCatalog.deselectPoolNodes(cfg.selectedAccelNodes, poolHosts))
+                                }
                             }
                         }
                     ) { Text("取消本池") }
@@ -618,7 +659,6 @@ private fun NodeSelectionTab(
             }
         }
 
-        // Regional filter box
         if (selectedCategory == NodePoolCategory.REGIONAL) {
             item {
                 OutlinedTextField(
@@ -632,7 +672,6 @@ private fun NodeSelectionTab(
             }
         }
 
-        // Custom node add bar
         if (selectedCategory == NodePoolCategory.CUSTOM) {
             item {
                 Card(shape = RoundedCornerShape(20.dp)) {
@@ -641,7 +680,7 @@ private fun NodeSelectionTab(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "添加自定义节点（自动加入加速勾选，可与内置池混用）",
+                            text = "添加自定义节点（含 gotcha 自动归入直播，其余归入点播）",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -686,7 +725,7 @@ private fun NodeSelectionTab(
                 ) {
                     Text(
                         text = if (selectedCategory == NodePoolCategory.CUSTOM) {
-                            "还没有自定义节点。在上方输入域名后点击 + 即可添加并参与多节点加速。"
+                            "还没有自定义节点。在上方输入域名后点击 + 即可添加并参与加速。"
                         } else {
                             "当前筛选条件下暂无匹配节点。"
                         },
@@ -698,33 +737,33 @@ private fun NodeSelectionTab(
             }
         } else {
             items(categoryNodes, key = { it.host }) { node ->
+                val nodeIsLive = isLivePool || (node.category == NodePoolCategory.CUSTOM && node.host.contains("gotcha"))
+                val checked = if (nodeIsLive) node.host in config.selectedLiveHostSet else node.host in config.selectedAccelHostSet
+                val preferred = if (nodeIsLive) config.effectivePreferredLive == node.host else config.effectivePreferredUpos == node.host
                 NodeRowCard(
                     node = node,
-                    checked = node.host in selectedSet,
-                    isPreferred = config.effectivePreferredUpos == node.host,
+                    checked = checked,
+                    isPreferred = preferred,
                     latencyMs = latencyMap[node.host],
                     canDelete = node.category == NodePoolCategory.CUSTOM,
                     onToggle = {
-                        onUpdate {
-                            it.copy(
-                                selectedAccelNodes = CdnNodeCatalog.toggleNodeSelection(
-                                    it.selectedAccelNodes,
-                                    node.host
-                                )
-                            )
+                        onUpdate { cfg ->
+                            if (nodeIsLive) {
+                                cfg.copy(selectedLiveNodes = CdnNodeCatalog.toggleNodeSelection(cfg.selectedLiveNodes, node.host))
+                            } else {
+                                cfg.copy(selectedAccelNodes = CdnNodeCatalog.toggleNodeSelection(cfg.selectedAccelNodes, node.host))
+                            }
                         }
                     },
                     onSetPreferred = {
                         onUpdate { cfg ->
-                            val ensuredSelected = if (node.host in cfg.selectedAccelHostSet) {
-                                cfg.selectedAccelNodes
+                            if (nodeIsLive) {
+                                val ensured = if (node.host in cfg.selectedLiveHostSet) cfg.selectedLiveNodes else listOf(node.host) + cfg.selectedLiveNodes
+                                cfg.copy(preferredLiveHost = node.host, selectedLiveNodes = ensured.distinct())
                             } else {
-                                listOf(node.host) + cfg.selectedAccelNodes
+                                val ensured = if (node.host in cfg.selectedAccelHostSet) cfg.selectedAccelNodes else listOf(node.host) + cfg.selectedAccelNodes
+                                cfg.copy(preferredUposHost = node.host, selectedAccelNodes = ensured.distinct())
                             }
-                            cfg.copy(
-                                preferredUposHost = node.host,
-                                selectedAccelNodes = ensuredSelected.distinct()
-                            )
                         }
                     },
                     onDelete = { onDeleteCustomNode(node.host) }
@@ -841,7 +880,8 @@ private fun EffectiveRulesTab(
     latencyMap: Map<String, Long>,
     onUpdate: ((ShieldConfig) -> ShieldConfig) -> Unit
 ) {
-    val activePool = remember(config) { config.resolveActiveAccelPool() }
+    val activeVodPool = remember(config) { config.resolveActiveAccelPool() }
+    val activeLivePool = remember(config) { config.resolveActiveLivePool() }
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -853,37 +893,27 @@ private fun EffectiveRulesTab(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "以下为 RouteEngine 与 BtrCore 实际运行的有序节点列表（按首选 + 勾选顺序，受 BTR 节点上限 ${config.btrMaxPoolSize} 约束）。",
+                text = "以下为实际运行的点播多节点池与不断流直播备选线路列表。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         item {
-            SectionCard("实际参与加速的节点 (${activePool.size} 个)") {
-                activePool.forEachIndexed { index, host ->
+            SectionCard("点播加速节点 (${activeVodPool.size} 个)") {
+                activeVodPool.forEachIndexed { index, host ->
                     val ms = latencyMap[host]
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${index + 1}. $host",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                            if (index == 0) {
-                                Text(
-                                    text = "首选主节点（PCDN/BCache 改写目标 + BTR 优先分片）",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                        Text(
+                            text = if (index == 0) "★ ${index + 1}. $host" else "${index + 1}. $host",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
+                        )
                         if (ms != null) {
                             Text(
                                 text = if (ms > 0) "${ms}ms" else "超时",
@@ -897,15 +927,46 @@ private fun EffectiveRulesTab(
         }
 
         item {
-            SectionCard("白名单协同规则") {
+            SectionCard("直播备选线路 (${activeLivePool.size} 条)") {
+                activeLivePool.forEachIndexed { index, host ->
+                    val ms = latencyMap[host]
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (index == 0) "★ ${index + 1}. $host" else "${index + 1}. $host",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (ms != null) {
+                            Text(
+                                text = if (ms > 0) "${ms}ms" else "超时",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = "• 所有已勾选的地方节点（cn-*）与自定义节点会自动进入白名单，不会被「屏蔽大陆省内 BCache」误杀。\n" +
-                        "• 未勾选的其他省内 BCache 与野生 PCDN/MCDN 依然按防护开关拦截。\n" +
-                        "• 若清空全部勾选，系统会自动回退到 4 个大陆主干镜像保底，避免视频无法播放。",
+                    text = "直播防断流机制：FLV 仅在首包到达前 3.5s 内尝试秒切备线；首包送达后锁定该连接（30s 超时）不再插写 HTTP 头；HLS (.m3u8) 仅扩充原生备选列表以防相对路径断流。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        item {
+            SectionCard("白名单协同与重置") {
+                Text(
+                    text = "• 主动勾选的地方节点 (cn-*) 与自定义节点自动豁免 BCache 拦截。\n" +
+                        "• 直播与点播均保留原始 URL 兜底，单线或全部候选不可达时回退原生播放。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onUpdate { ShieldConfig() } },
                     shape = RoundedCornerShape(14.dp)

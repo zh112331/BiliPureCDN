@@ -7,13 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Low-power BTR (Bilibili-thread-ripper) scheduling core.
- *
- * Incorporates upstream fixes (#44 & #47):
- * - Only ordinary `/upgcxcode/` VOD URLs can act as multi-node donors.
- * - MCDN / relay / live / DRM / Akamai URLs bypass multi-node host rewriting.
- * - Uses the user's cross-pool selected nodes (ShieldConfig.resolveActiveAccelPool).
- * - Per-stream HTTP 403/404 circuit breaker & global 412/429 concurrency step-down (180s cooldown).
+ * Low-power BTR scheduling core for VOD range concurrency and live pre-first-byte failover.
  */
 class BtrCore(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
@@ -39,10 +33,6 @@ class BtrCore(
         }
     }
 
-    /**
-     * Checks whether [url] is a valid multi-node BTR donor.
-     * Strictly rejects MCDN, PCDN, live streams, DRM, and Akamai URLs to avoid HTTP 403 storms.
-     */
     fun isEligibleDonor(url: String, config: ShieldConfig): Boolean {
         if (!config.enabled || !config.btrEnabled) return false
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
@@ -65,11 +55,6 @@ class BtrCore(
             kind == HostKind.MAINLAND_BCACHE
     }
 
-    /**
-     * Builds the per-stream candidate host pool strictly from the user's selected acceleration
-     * nodes (up to [ShieldConfig.btrMaxPoolSize]), placing the donor's own healthy host as a
-     * guaranteed fallback if not already selected.
-     */
     fun createStreamState(donorUrl: String, config: ShieldConfig): StreamState {
         val activePool = config.resolveActiveAccelPool(config.btrMaxPoolSize)
         val hosts = LinkedHashSet<String>(activePool)
@@ -84,12 +69,29 @@ class BtrCore(
         return StreamState(donorUrl = donorUrl, candidateHosts = hosts.toList())
     }
 
+    /**
+     * Builds ordered live candidate URLs for pre-first-byte failover:
+     * 1. Preferred + user-selected live nodes
+     * 2. Routed URL itself
+     * 3. Original URL as last-resort fallback (matching jh-mmm live stability fix)
+     */
+    fun buildLiveCandidateUrls(routedUrl: String, originalUrl: String, config: ShieldConfig): List<String> {
+        val urls = LinkedHashSet<String>()
+        for (host in config.resolveActiveLivePool()) {
+            urls.add(RouteEngine.replaceHostPreservingRawQuery(routedUrl, host))
+        }
+        urls.add(routedUrl)
+        if (originalUrl.startsWith("http://") || originalUrl.startsWith("https://")) {
+            urls.add(originalUrl)
+        }
+        return urls.toList()
+    }
+
     fun effectiveConcurrency(config: ShieldConfig): Int {
         val configured = config.btrMaxConcurrency.coerceIn(1, 8)
         val now = clockMs()
         if (now < rateLimitCooldownUntilMs.get()) {
-            val reduced = (configured - rateLimitStepDown.get()).coerceAtLeast(1)
-            return reduced
+            return (configured - rateLimitStepDown.get()).coerceAtLeast(1)
         }
         rateLimitStepDown.set(0)
         return configured
@@ -97,12 +99,8 @@ class BtrCore(
 
     fun reportHostStatus(stream: StreamState, host: String, httpCode: Int) {
         when (httpCode) {
-            403, 404 -> {
-                // Single-stream circuit break for this host
-                stream.brokenHosts.add(host)
-            }
+            403, 404 -> stream.brokenHosts.add(host)
             412, 429 -> {
-                // Step down concurrency and cool down for 180 seconds
                 rateLimitStepDown.incrementAndGet()
                 rateLimitCooldownUntilMs.set(clockMs() + COOLDOWN_MS)
                 stream.brokenHosts.add(host)
@@ -112,6 +110,8 @@ class BtrCore(
 
     companion object {
         const val COOLDOWN_MS = 180_000L
+        const val LIVE_READ_TIMEOUT_MS = 30_000
+        const val LIVE_FIRST_BYTE_TIMEOUT_MS = 3_500L
         const val FALLBACK_USER_AGENT = "Mozilla/5.0 BiliDroid/8.0.0 (bbcallen@gmail.com)"
     }
 }

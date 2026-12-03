@@ -15,10 +15,6 @@ enum class HostKind {
     OTHER
 }
 
-/**
- * Pure in-memory URL/host classifier ported from make-bilibili-great-again-unified.user.js
- * and synchronized with BiliPureCDN's cross-pool multi-node selection rules.
- */
 object CdnClassifier {
 
     private val IPV4_REGEX = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
@@ -55,9 +51,7 @@ object CdnClassifier {
         val host = rawHost.lowercase(Locale.ROOT)
         if (isLoopback(host)) return HostKind.OTHER
 
-        // Explicit user-selected acceleration nodes (including regional cn-* or custom nodes)
-        // are always trusted and never misclassified as blocked BCache/PCDN.
-        if (config.selectedAccelHostSet.contains(host)) {
+        if (config.selectedAccelHostSet.contains(host) || config.selectedLiveHostSet.contains(host)) {
             return HostKind.USER_SELECTED_ACCEL
         }
 
@@ -92,8 +86,6 @@ object CdnClassifier {
         }
 
         if (OFFICIAL_UPOS_REGEX.matches(host)) {
-            // Note: upos-sz-mirror14b.bilivideo.com works properly on Android clients
-            // and is intentionally NOT blocked here.
             return HostKind.OFFICIAL_UPOS
         }
 

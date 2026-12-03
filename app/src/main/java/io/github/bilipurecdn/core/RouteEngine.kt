@@ -1,6 +1,5 @@
 package io.github.bilipurecdn.core
 
-import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
@@ -11,15 +10,10 @@ sealed class RouteDecision {
 }
 
 /**
- * Pure synchronous in-memory URL router.
- * Zero network I/O, zero background threads, strict percent-encoding preservation.
+ * Pure synchronous in-memory URL router with zero percent-encoding corruption.
  */
 object RouteEngine {
 
-    /**
-     * Replaces only the authority (host[:port]) while preserving the raw path and raw query
-     * verbatim so `%2F`, `%2B`, `%3D` signature parameters are never corrupted.
-     */
     fun replaceHostPreservingRawQuery(url: String, newHost: String): String {
         val schemeIdx = url.indexOf("://")
         if (schemeIdx < 0) return url
@@ -37,10 +31,6 @@ object RouteEngine {
         return "$scheme://$newHost$suffix"
     }
 
-    /**
-     * Unwraps `smtcdns.net` / `xy_usource` wrappers back to the underlying official origin URL
-     * when present in the query string.
-     */
     fun tryUnwrapOrigin(url: String): String? {
         val queryIdx = url.indexOf('?')
         if (queryIdx < 0) return null
@@ -72,6 +62,16 @@ object RouteEngine {
         return url.contains("/live-bvc/") || url.contains("gotcha") || url.contains(".flv") || url.contains(".m3u8")
     }
 
+    /**
+     * HLS `.m3u8` playlists contain relative segment URIs that break if proxied through `127.0.0.1`.
+     * Only continuous HTTP-FLV live streams should enter the local pre-first-byte failover proxy.
+     */
+    fun isLiveFlvUrl(url: String): Boolean {
+        if (url.contains(".m3u8", ignoreCase = true)) return false
+        return url.contains(".flv", ignoreCase = true) ||
+            (url.contains("/live-bvc/") && !url.contains(".m3u8", ignoreCase = true))
+    }
+
     fun route(url: String, config: ShieldConfig): RouteDecision {
         if (!config.enabled || url.isBlank()) return RouteDecision.Allow(url)
         if (!url.startsWith("http://") && !url.startsWith("https://")) return RouteDecision.Allow(url)
@@ -93,7 +93,6 @@ object RouteEngine {
             }
 
             HostKind.MCDN -> {
-                // Never force-swap MCDN host onto UPOS (causes HTTP 403 due to signature binding).
                 if (config.blockMcdnDirect) {
                     RouteDecision.Block("mcdn-direct-block")
                 } else {
@@ -105,7 +104,7 @@ object RouteEngine {
                 if (!config.blockPcdn) return RouteDecision.Allow(url)
                 if (isLiveStreamUrl(url)) {
                     RouteDecision.Rewrite(
-                        replaceHostPreservingRawQuery(url, config.preferredLiveHost),
+                        replaceHostPreservingRawQuery(url, config.effectivePreferredLive),
                         "live-pcdn-rewrite"
                     )
                 } else if (url.contains("/upgcxcode/")) {
@@ -120,7 +119,7 @@ object RouteEngine {
 
             HostKind.OVERSEAS_BAD_LIVE -> {
                 RouteDecision.Rewrite(
-                    replaceHostPreservingRawQuery(url, config.preferredLiveHost),
+                    replaceHostPreservingRawQuery(url, config.effectivePreferredLive),
                     "live-ov208-rewrite"
                 )
             }
@@ -140,19 +139,38 @@ object RouteEngine {
     }
 
     /**
-     * Filters a backup URL list from IjkMediaAsset$MediaAssertSegment$Builder while keeping
-     * at least one safe fallback so playback never stalls on single-source videos.
+     * Filters backup URL candidates and, for live streams when [ShieldConfig.liveMultiLineEnabled]
+     * is active, appends user-selected `gotcha` backup lines while keeping the original fallback intact.
      */
     fun filterCandidateUrls(candidates: List<String>, config: ShieldConfig): List<String> {
         if (!config.enabled || candidates.isEmpty()) return candidates
         val accepted = LinkedHashSet<String>()
+        var liveSeedUrl: String? = null
+
         for (url in candidates) {
             when (val decision = route(url, config)) {
-                is RouteDecision.Allow -> accepted.add(decision.url)
-                is RouteDecision.Rewrite -> accepted.add(decision.url)
+                is RouteDecision.Allow -> {
+                    accepted.add(decision.url)
+                    if (liveSeedUrl == null && isLiveStreamUrl(decision.url)) liveSeedUrl = decision.url
+                }
+                is RouteDecision.Rewrite -> {
+                    accepted.add(decision.url)
+                    if (liveSeedUrl == null && isLiveStreamUrl(decision.url)) liveSeedUrl = decision.url
+                }
                 is RouteDecision.Block -> { /* drop blocked PCDN/MCDN candidate */ }
             }
         }
+
+        if (config.liveMultiLineEnabled && liveSeedUrl != null) {
+            for (liveHost in config.resolveActiveLivePool()) {
+                accepted.add(replaceHostPreservingRawQuery(liveSeedUrl, liveHost))
+            }
+            // Keep original candidate tail as last-resort fallback so live never stalls
+            for (url in candidates) {
+                accepted.add(url)
+            }
+        }
+
         return if (accepted.isNotEmpty()) accepted.toList() else candidates
     }
 }
