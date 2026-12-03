@@ -11,40 +11,13 @@
 ## 云端编译
 将本工程推送至 GitHub 仓库 `main` 分支后，GitHub Actions（`.github/workflows/build.yml`）会自动运行全部 JUnit 单元测试并构建签名好的 `BiliPureCDN-release.apk`。
 
-## 本地编译
 
-```bash
-# 需要 JDK 17 + Android SDK (compileSdk 35) + Gradle 8.11.1
-gradle testDebugUnitTest --no-daemon
-gradle assembleRelease --no-daemon
-# 产物：app/build/outputs/apk/release/app-release-unsigned.apk
-```
-
-签名（可选，debug keystore 仅供直接侧载）：
-
-```bash
-BT=$ANDROID_HOME/build-tools/35.0.0
-$BT/zipalign -f -p 4 app-release-unsigned.apk aligned.apk
-$BT/apksigner sign --ks ~/.android/debug.keystore --ks-key-alias androiddebugkey \
-  --ks-pass pass:android --key-pass pass:android --out BiliPureCDN-release.apk aligned.apk
-```
 
 ## 适用范围
 
 LSPosed 作用域：`tv.danmaku.bili`、`com.bilibili.app.in`、`com.bilibili.app.blue`、`tv.danmaku.bilibilihd`。
 
-## 本仓库相对上游的本地修复
 
-推送前修复了上游源码包的三处编译错误（上游 zip 内源码损坏）：
-
-| 文件 | 问题 | 修复 |
-|---|---|---|
-| `core/CdnClassifier.kt` | 9 处 `Regex("^\d...")` 用单反斜杠，Kotlin 普通字符串不允许 | 改为原始字符串 `"""..."""` |
-| `core/CdnNodeCatalog.kt` | `HOST_REGEX` 同类单反斜杠 | 改为原始字符串 |
-| `ui/MainActivity.kt` | 三行字符串字面量被压成真实换行，跨行未闭合 | 恢复为 `\n` 转义续行 |
-| `core/CdnClassifier.kt` | `classify()` 中端口启发式排在 MCDN 判断之前，导致 `mcdn.bilivideo.cn:8082` 被误判为 PCDN | MCDN 判定前置（单测覆盖） |
-
-修改后本地 `clean assembleRelease testDebugUnitTest` 通过，12/12 单测绿。
 
 ## License
 
