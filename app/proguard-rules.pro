@@ -1,0 +1,4 @@
+-keep class io.github.bilipurecdn.hook.HookEntry { *; }
+-keep class io.github.bilipurecdn.provider.ConfigProvider { *; }
+-keep class io.github.libxposed.api.** { *; }
+-dontwarn io.github.libxposed.api.**
